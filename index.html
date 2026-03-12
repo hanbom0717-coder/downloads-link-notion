@@ -2,74 +2,99 @@
 <html lang="ko">
 <head>
     <meta charset="UTF-8">
-    <title>스마트 파일 다운로더</title>
+    <title>커스텀 파일 다운로더</title>
     <style>
-        body { font-family: sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; background: #f0f2f5; }
-        .card { background: white; padding: 2rem; border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.1); width: 100%; max-width: 500px; }
-        input { width: 100%; padding: 12px; margin: 15px 0; border: 1px solid #ddd; border-radius: 8px; box-sizing: border-box; }
-        button { width: 100%; padding: 12px; border: none; border-radius: 8px; background: #007aff; color: white; font-weight: bold; cursor: pointer; }
+        body { font-family: 'Pretendard', sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; background: #f4f7f9; }
+        .card { background: white; padding: 2.5rem; border-radius: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.08); width: 100%; max-width: 550px; }
+        h2 { margin-top: 0; color: #333; font-size: 1.5rem; }
+        .input-group { margin-bottom: 20px; text-align: left; }
+        label { display: block; margin-bottom: 8px; font-weight: bold; color: #555; font-size: 0.9rem; }
+        input, select { width: 100%; padding: 12px; border: 1px solid #ddd; border-radius: 8px; box-sizing: border-box; font-size: 1rem; }
+        .flex-row { display: flex; gap: 10px; }
+        .flex-row input { flex: 3; }
+        .flex-row select { flex: 1; }
+        button { width: 100%; padding: 14px; border: none; border-radius: 8px; background: #007aff; color: white; font-weight: bold; cursor: pointer; font-size: 1rem; transition: background 0.2s; }
         button:hover { background: #0056b3; }
-        .status { margin-top: 15px; font-size: 0.9rem; color: #666; }
+        #status { margin-top: 20px; padding: 12px; border-radius: 8px; font-size: 0.9rem; display: none; }
+        .status-info { background: #eef6ff; color: #007aff; display: block !important; }
     </style>
 </head>
 <body>
     <div class="card">
-        <h2>스마트 다운로더</h2>
-        <p>링크를 넣으면 파일 형식을 분석해 다운로드합니다.</p>
-        <input type="text" id="urlInput" placeholder="노션 파일 링크 붙여넣기">
-        <button onclick="smartDownload()">분석 및 다운로드</button>
-        <div id="status" class="status"></div>
+        <h2>파일 지정 다운로드</h2>
+        
+        <div class="input-group">
+            <label for="urlInput">1. 노션 파일 주소 (URL)</label>
+            <input type="text" id="urlInput" placeholder="https://file.notion.so/..." oninput="autoSuggestName()">
+        </div>
+
+        <div class="input-group">
+            <label>2. 저장할 파일 이름 및 형식</label>
+            <div class="flex-row">
+                <input type="text" id="fileNameInput" placeholder="파일 이름 입력">
+                <select id="extensionSelect">
+                    <option value="">확장자 선택</option>
+                    <option value=".txt">.txt (텍스트)</option>
+                    <option value=".bin">.bin (바이너리)</option>
+                    <option value="">확장자 없음</option>
+                    <option value=".sh">.sh (쉘 스크립트)</option>
+                    <option value=".zip">.zip (압축파일)</option>
+                </select>
+            </div>
+        </div>
+
+        <button onclick="startDownload()">설정한 이름으로 다운로드</button>
+        <div id="status"></div>
     </div>
 
     <script>
-        async function smartDownload() {
+        // URL 입력 시 파일 이름을 자동으로 추출해서 입력창에 넣어줌
+        function autoSuggestName() {
             const url = document.getElementById('urlInput').value.trim();
-            const statusLine = document.getElementById('status');
-            if (!url) return alert("링크를 입력하세요.");
+            if (url) {
+                const rawName = url.split('/').pop().split('?')[0];
+                const nameWithoutExt = rawName.includes('.') ? rawName.split('.').slice(0, -1).join('.') : rawName;
+                document.getElementById('fileNameInput').value = nameWithoutExt || 'download';
+            }
+        }
 
-            statusLine.innerText = "파일 분석 중...";
+        async function startDownload() {
+            const url = document.getElementById('urlInput').value.trim();
+            const fileName = document.getElementById('fileNameInput').value.trim();
+            const extension = document.getElementById('extensionSelect').value;
+            const statusDiv = document.getElementById('status');
+
+            if (!url || !fileName) {
+                alert("URL과 파일 이름을 입력해주세요.");
+                return;
+            }
+
+            statusDiv.className = "status-info";
+            statusDiv.innerText = "서버에서 파일을 가져오는 중...";
 
             try {
                 const response = await fetch(url);
+                if (!response.ok) throw new Error("파일을 불러올 수 없습니다.");
+                
                 const blob = await response.blob();
+                const downloadUrl = window.URL.createObjectURL(blob);
                 
-                // 1. 서버가 알려주는 타입 확인
-                let contentType = response.headers.get('Content-Type');
+                const a = document.createElement('a');
+                a.href = downloadUrl;
                 
-                // 2. 바이너리 헤더 체크 (매직 넘버)
-                const reader = new FileReader();
-                reader.onloadend = function() {
-                    const arr = (new Uint8Array(reader.result)).subarray(0, 4);
-                    let header = "";
-                    for(let i = 0; i < arr.length; i++) { header += arr[i].toString(16); }
-
-                    let extension = "";
-                    // ELF 파일 체크 (7f454c46)
-                    if (header === "7f454c46") {
-                        extension = ".bin"; // 리눅스 실행파일은 보통 확장자가 없지만 구분을 위해 bin 부여
-                        statusLine.innerText = "분석 결과: Linux 실행 파일(ELF) 확인됨";
-                    } else if (contentType.includes('text/plain')) {
-                        extension = ".txt";
-                        statusLine.innerText = "분석 결과: 일반 텍스트 파일";
-                    }
-
-                    // 다운로드 실행
-                    const downloadUrl = window.URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = downloadUrl;
-                    
-                    // 기존 이름 유지하되 확장자만 보정
-                    let fileName = url.split('/').pop().split('?')[0] || 'file';
-                    if (!fileName.endsWith(extension)) fileName += extension;
-                    
-                    a.download = fileName;
-                    a.click();
-                    statusLine.innerText += " -> 다운로드 완료!";
-                };
-                reader.readAsArrayBuffer(blob.slice(0, 4));
-
-            } catch (e) {
-                statusLine.innerText = "오류 발생: 보안 정책으로 인해 직접 다운로드가 차단되었습니다. 마우스 우클릭 '다른 이름으로 저장'을 권장합니다.";
+                // 사용자가 지정한 이름 + 선택한 확장자로 결합
+                a.download = fileName + extension;
+                
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                window.URL.revokeObjectURL(downloadUrl);
+                
+                statusDiv.innerText = `성공: '${a.download}' 파일이 다운로드되었습니다.`;
+            } catch (error) {
+                statusDiv.style.background = "#fff0f0";
+                statusDiv.style.color = "#d93025";
+                statusDiv.innerText = "오류: 보안 정책(CORS) 혹은 네트워크 문제로 다운로드에 실패했습니다. 마우스 우클릭 '다른 이름으로 저장'을 사용하세요.";
             }
         }
     </script>
